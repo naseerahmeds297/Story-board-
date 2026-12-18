@@ -21,6 +21,16 @@ jobs:
           flutter create --org com.naseer --project-name storyboard app
           cd app
           flutter pub add file_picker:8.1.6
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/fix.gradle <<'GRADLE'
+          allprojects {
+            afterEvaluate { p ->
+              if (p.hasProperty('android') && p.name != 'app') {
+                p.android.compileSdkVersion 36
+              }
+            }
+          }
+          GRADLE
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $M
           sed -i 's/android:label="[^"]*"/android:label="Storyboard"/' $M
@@ -152,3 +162,4 @@ jobs:
         with:
           name: storyboard-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
+a
