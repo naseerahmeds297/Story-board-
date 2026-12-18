@@ -1,0 +1,154 @@
+name: Build Storyboard APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Create app
+        run: |
+          flutter create --org com.naseer --project-name storyboard app
+          cd app
+          flutter pub add file_picker
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $M
+          sed -i 's/android:label="[^"]*"/android:label="Storyboard"/' $M
+          cat > lib/main.dart <<'EOF'
+          import 'dart:io';
+          import 'package:flutter/material.dart';
+          import 'package:file_picker/file_picker.dart';
+
+          void main() => runApp(MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: ThemeData.dark(useMaterial3: true),
+              home: const Home()));
+
+          class Scene {
+            final String line, type;
+            int tries = 0;
+            Scene(this.line, this.type);
+            String get prompt {
+              switch (type) {
+                case 'A-roll':
+                  return 'young Indian creator talking to camera, bright room, ring light, cinematic photo, about: $line';
+                case 'Motion graphic':
+                  return 'flat motion graphics infographic, bold icons, arrows, vibrant gradient, about: $line';
+                default:
+                  return 'cinematic realistic b-roll shot, about: $line';
+              }
+            }
+
+            String url(int i) => Uri.https(
+                'image.pollinations.ai',
+                '/prompt/${prompt.replaceAll('/', ' ')}',
+                {'width': '1280', 'height': '720', 'nologin': 'true', 'seed': '${i * 7 + tries}'}).toString();
+          }
+
+          class Home extends StatefulWidget {
+            const Home({super.key});
+            @override
+            State<Home> createState() => _H();
+          }
+
+          class _H extends State<Home> {
+            final c = TextEditingController();
+            List<Scene> scenes = [];
+
+            void gen() {
+              final t = c.text.trim();
+              var ls = t.split(RegExp(r'\n+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+              if (ls.length == 1) {
+                ls = t.split(RegExp(r'(?<=[.!?।])\s+')).where((e) => e.trim().isNotEmpty).toList();
+              }
+              FocusScope.of(context).unfocus();
+              setState(() => scenes = [
+                    for (var i = 0; i < ls.length; i++)
+                      Scene(
+                          ls[i],
+                          i == 0
+                              ? 'A-roll'
+                              : RegExp(r'\d').hasMatch(ls[i])
+                                  ? 'Motion graphic'
+                                  : i.isOdd
+                                      ? 'B-roll'
+                                      : 'A-roll')
+                  ]);
+            }
+
+            Future<void> pick() async {
+              final r = await FilePicker.platform
+                  .pickFiles(type: FileType.custom, allowedExtensions: ['txt', 'md']);
+              final p = r?.files.single.path;
+              if (p != null) c.text = await File(p).readAsString();
+            }
+
+            Widget card(int i) {
+              final s = scenes[i];
+              return Card(
+                  margin: const EdgeInsets.only(top: 14),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Image.network(s.url(i),
+                            key: ValueKey('$i-${s.tries}'),
+                            fit: BoxFit.cover,
+                            loadingBuilder: (_, w, p) =>
+                                p == null ? w : const Center(child: CircularProgressIndicator()),
+                            errorBuilder: (_, __, ___) =>
+                                const Center(child: Text('Image failed. Tap Redraw.')))),
+                    Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Scene ${i + 1} · ${s.type}',
+                              style: const TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 6),
+                          Text(s.line),
+                          TextButton(
+                              onPressed: () => setState(() => s.tries++),
+                              child: const Text('Redraw')),
+                        ])),
+                  ]));
+            }
+
+            @override
+            Widget build(BuildContext context) => Scaffold(
+                appBar: AppBar(title: const Text('Script to Storyboard')),
+                body: ListView(padding: const EdgeInsets.all(12), children: [
+                  TextField(
+                      controller: c,
+                      minLines: 5,
+                      maxLines: 10,
+                      decoration: const InputDecoration(
+                          border: OutlineInputBorder(),
+                          hintText: 'Paste script. One line = one scene')),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    OutlinedButton(onPressed: pick, child: const Text('Upload .txt')),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: FilledButton(
+                            onPressed: gen, child: const Text('Generate storyboard'))),
+                  ]),
+                  for (var i = 0; i < scenes.length; i++) card(i),
+                ]));
+          }
+          EOF
+      - name: Build APK
+        working-directory: app
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
