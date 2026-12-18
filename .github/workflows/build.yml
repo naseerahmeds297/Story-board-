@@ -162,4 +162,3 @@ jobs:
         with:
           name: storyboard-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
-a
